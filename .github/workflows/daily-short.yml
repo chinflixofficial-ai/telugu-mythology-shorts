@@ -1,0 +1,94 @@
+name: Daily Telugu Mythology Short
+
+on:
+  schedule:
+    # 12:17 UTC = 5:47 PM IST, prati roju
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "1 = video tayaru chesi upload cheyyakunda artifact ga ivvu"
+        default: "0"
+      privacy:
+        description: "public / unlisted / private"
+        default: "public"
+      topic:
+        description: "(optional) ee roju katha topic, kaali ga vadilesthe topics.txt nundi"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-short
+  cancel-in-progress: false
+
+jobs:
+  make-and-post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get Agnes Video Generator
+        uses: actions/checkout@v4
+        with:
+          repository: lcy362/agnes-video-generator
+          ref: v8.3.7
+          path: agnes
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg fonts-noto-core
+
+      - name: Install Python packages
+        run: pip install -q -r agnes/requirements.txt -r requirements.txt
+
+      - name: Start Agnes server
+        env:
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+          HOST: 127.0.0.1
+          PORT: "8765"
+        run: |
+          cd agnes
+          nohup python server.py > ../agnes-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8765/api/health > /dev/null; then echo "server up"; exit 0; fi
+            sleep 2
+          done
+          echo "server did not start"; tail -50 ../agnes-server.log; exit 1
+
+      - name: Make and upload the Short
+        env:
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
+          PRIVACY: ${{ github.event.inputs.privacy || 'public' }}
+          TOPIC: ${{ github.event.inputs.topic || '' }}
+          TTS_VOICE: te-IN-MohanNeural
+        run: python pipeline.py
+
+      - name: Save history
+        if: success()
+        run: |
+          git config user.name "shorts-bot"
+          git config user.email "shorts-bot@users.noreply.github.com"
+          git pull --rebase --autostash -q || true
+          git add state/history.json
+          git diff --cached --quiet || (git commit -m "Posted short $(date +%F)" && git push)
+
+      - name: Keep video + logs (7 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-${{ github.run_id }}
+          path: |
+            output/
+            agnes-server.log
+          retention-days: 7
