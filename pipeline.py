@@ -408,6 +408,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
              for a, b, c in events]
     subs = workdir / "subs.ass"
     subs.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    (workdir / "subs.json").write_text(json.dumps(events, ensure_ascii=False), encoding="utf-8")
     return voice, subs, dur
 
 
@@ -430,6 +431,67 @@ def make_music(seconds: float, workdir: Path) -> Path:
     return music
 
 
+SUB_BOX_H = 420
+SUB_Y = 1090  # subtitle box top (1080x1920 lo kinda madhyalo)
+
+
+def find_telugu_font() -> str:
+    cands = (sorted(FONT_DIR.glob("*Telugu*Bold*.ttf")) + sorted(FONT_DIR.glob("*Telugu*.ttf"))
+             + sorted(Path("/usr/share/fonts").rglob("NotoSansTelugu-Bold.ttf"))
+             + sorted(Path("/usr/share/fonts").rglob("*Telugu*.ttf")))
+    if not cands:
+        raise RuntimeError("Telugu font not found")
+    return str(cands[0])
+
+
+def render_sub_track(events: list, total: float, workdir: Path) -> Path:
+    """Telugu subtitles ni Pillow + raqm (HarfBuzz) tho PNG ga raasi, ffconcat list istundi.
+    (ffmpeg/libass Telugu aksharalanu tappuga chupistondi: ప->వ, స->న.)"""
+    from PIL import Image, ImageDraw, ImageFont, features
+    if not features.check("raqm"):
+        log("  WARNING: Pillow raqm ledu - Telugu shaping tappu avvochu")
+    font_path = find_telugu_font()
+    font = ImageFont.truetype(font_path, 76, layout_engine=ImageFont.Layout.RAQM)
+    log(f"  subtitle font: {font_path}")
+    blank = workdir / "sub_blank.png"
+    Image.new("RGBA", (W, SUB_BOX_H), (0, 0, 0, 0)).save(blank)
+    entries: list[tuple[Path, float]] = []
+    t = 0.0
+    for k, (a, b, text) in enumerate(events):
+        if a > t + 0.01:
+            entries.append((blank, a - t))
+        lines, cur = [], ""
+        for w in str(text).split():
+            trial = (cur + " " + w).strip()
+            if cur and font.getlength(trial) > W - 140:
+                lines.append(cur)
+                cur = w
+            else:
+                cur = trial
+        if cur:
+            lines.append(cur)
+        img = Image.new("RGBA", (W, SUB_BOX_H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        lh = 106
+        y0 = SUB_BOX_H / 2 - lh * (len(lines) - 1) / 2
+        for j, ln in enumerate(lines):
+            d.text((W / 2, y0 + j * lh), ln, font=font, fill=(255, 255, 255, 255), anchor="mm",
+                   stroke_width=6, stroke_fill=(0, 0, 0, 255))
+        p = workdir / f"sub_{k:03d}.png"
+        img.save(p)
+        entries.append((p, max(b - max(a, t), 0.04)))
+        t = max(b, t)
+    if not entries:
+        entries.append((blank, total))
+    elif total > t:
+        entries.append((blank, total - t))
+    lst = workdir / "subs_list.txt"
+    lst.write_text("ffconcat version 1.0\n"
+                   + "".join(f"file '{p.name}'\nduration {d:.3f}\n" for p, d in entries)
+                   + f"file '{entries[-1][0].name}'\n", encoding="utf-8")
+    return lst
+
+
 def compose(clips: list[Path], voice: Path, subs: Path, dur: float, workdir: Path, out: Path) -> Path:
     norm = []
     for i, c in enumerate(clips):
@@ -445,10 +507,13 @@ def compose(clips: list[Path], voice: Path, subs: Path, dur: float, workdir: Pat
 
     total = min(dur + 0.8, 59.0)
     music = make_music(total, workdir)
-    sub_filter = f"subtitles=filename='{subs.as_posix()}':fontsdir='{FONT_DIR.as_posix()}'"
+    events = json.loads((subs.parent / "subs.json").read_text(encoding="utf-8"))
+    sub_list = render_sub_track(events, total, workdir)
     run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", str(visuals), "-i", str(voice), "-i", str(music),
+         "-f", "concat", "-safe", "0", "-i", str(sub_list),
          "-filter_complex",
-         f"[0:v]{sub_filter}[v];[1:a]apad[vo];[2:a]volume=0.35[bg];[vo][bg]amix=inputs=2:duration=first:normalize=0[a]",
+         f"[3:v]fps=30,format=rgba[s];[0:v][s]overlay=0:{SUB_Y}:eof_action=pass:format=auto,format=yuv420p[v];"
+         "[1:a]apad[vo];[2:a]volume=0.35[bg];[vo][bg]amix=inputs=2:duration=first:normalize=0[a]",
          "-map", "[v]", "-map", "[a]", "-t", f"{total:.2f}",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
          "-ac", "2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)])
