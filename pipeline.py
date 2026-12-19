@@ -91,7 +91,7 @@ def next_topic(history: list[dict]) -> str | None:
 
 
 def agnes_chat(system: str, user: str) -> str:
-    key = os.environ["AGNES_API_KEY"]
+    key = os.environ["AGNES_API_KEY"].strip()
     last_err = None
     for attempt in range(4):
         try:
@@ -113,6 +113,31 @@ def agnes_chat(system: str, user: str) -> str:
             log(f"Agnes chat retry {attempt + 1} ({e}); {wait}s wait")
             time.sleep(wait)
     raise RuntimeError(f"Agnes chat failed: {last_err}")
+
+
+def llm_chat(system: str, user: str) -> str:
+    """GitHub Models (GPT-4.1, Actions lo free) modata; pani cheyyakapothe Agnes."""
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        model = os.environ.get("LLM_MODEL", "openai/gpt-4.1")
+        for attempt in range(3):
+            try:
+                r = requests.post(
+                    "https://models.github.ai/inference/chat/completions",
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                    json={"model": model, "temperature": 0.7, "max_tokens": 3000,
+                          "messages": [{"role": "system", "content": system},
+                                       {"role": "user", "content": user}]},
+                    timeout=180,
+                )
+                r.raise_for_status()
+                log(f"  script model: {model}")
+                return r.json()["choices"][0]["message"]["content"]
+            except Exception as e:  # noqa: BLE001
+                log(f"GitHub Models retry {attempt + 1} ({e})")
+                time.sleep(20 * (attempt + 1))
+        log("GitHub Models failed -> Agnes text model")
+    return agnes_chat(system, user)
 
 
 def extract_json(text: str) -> dict:
@@ -149,7 +174,7 @@ Write a YouTube Short (about 40-50 seconds when spoken). Return JSON with exactl
   "visual_prompts": ["exactly {NUM_CLIPS} English prompts for vertical 9:16 cinematic AI video clips that match the narration in order; style: epic Indian devotional painting / cinematic mythological scene, divine glowing light, ancient temples, forests, palaces, celestial skies; depict deities respectfully and traditionally (correct iconography), describe subject, setting, camera motion, lighting; no text, no logos, no modern objects"]
 }}"""
     for attempt in range(3):
-        raw = agnes_chat(SYSTEM_PROMPT, user)
+        raw = llm_chat(SYSTEM_PROMPT, user)
         try:
             data = extract_json(raw)
             assert data["narration"].strip() and data["title"].strip()
