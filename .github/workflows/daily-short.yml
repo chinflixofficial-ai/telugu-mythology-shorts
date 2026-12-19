@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  models: read
 
 concurrency:
   group: daily-short
@@ -84,6 +85,8 @@ jobs:
           PRIVACY: ${{ github.event.inputs.privacy || 'public' }}
           TOPIC: ${{ github.event.inputs.topic || '' }}
           TTS_VOICE: te-IN-MohanNeural
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_MODEL: openai/gpt-4.1
         run: python pipeline.py
 
       - name: Save history
