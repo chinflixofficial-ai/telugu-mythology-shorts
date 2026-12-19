@@ -225,6 +225,60 @@ def make_clip(prompt: str, dest: Path) -> Path:
 
 # ─────────────────────────────── 3. Voice + subtitles ───────────────────────────────
 
+CLIP_SUFFIX = ", vertical 9:16 composition, epic Indian mythology, cinematic, high detail, respectful, no text, no watermark"
+
+
+def submit_clip(prompt: str) -> str:
+    r = requests.post(f"{AGNES_SERVER}/api/tasks/simple", data={
+        "prompt": prompt + CLIP_SUFFIX, "mode": "t2v", "duration": str(CLIP_SECONDS),
+        "video_width": "720", "video_height": "1280", "video_size": "720P",
+    }, timeout=60)
+    r.raise_for_status()
+    return r.json()["task_id"]
+
+
+def make_clips(prompts: list[str], workdir: Path) -> list[Path]:
+    """Anni clips ni okesari submit chesi (1/min free limit), parallel ga wait chestam.
+    Konni fail ayina migatha clips tho video tayaru avutundi."""
+    pending: dict[int, list] = {}
+    for i, p in enumerate(prompts):
+        if i:
+            time.sleep(65)
+        pending[i] = [submit_clip(p), 1]
+        log(f"  clip {i + 1}/{len(prompts)} submitted ({pending[i][0]})")
+    done: dict[int, Path] = {}
+    deadline = time.time() + 80 * 60
+    while pending and time.time() < deadline:
+        time.sleep(20)
+        for i, (task_id, tries) in list(pending.items()):
+            try:
+                st = requests.get(f"{AGNES_SERVER}/api/tasks/{task_id}", timeout=30).json()
+            except Exception:  # noqa: BLE001
+                continue
+            status, step = st.get("current_status"), st.get("current_step")
+            if step == "done" and status == "completed":
+                dest = workdir / f"clip_{i:02d}.mp4"
+                v = requests.get(f"{AGNES_SERVER}/api/video/{task_id}", timeout=300)
+                v.raise_for_status()
+                dest.write_bytes(v.content)
+                done[i] = dest
+                del pending[i]
+                log(f"  clip {i + 1} ready ({len(v.content) // 1024} KB)")
+            elif status in ("failed", "stopped", "error"):
+                log(f"  clip {i + 1} failed: {st.get('current_message')}")
+                if tries < 3:
+                    time.sleep(65)
+                    pending[i] = [submit_clip(prompts[i]), tries + 1]
+                    log(f"  clip {i + 1} resubmitted (try {tries + 1})")
+                else:
+                    del pending[i]
+    if pending:
+        log(f"  {len(pending)} clip(s) timed out")
+    if not done:
+        raise RuntimeError("No video clips could be generated")
+    return [done[i] for i in sorted(done)]
+
+
 def split_sentences(text: str) -> list[str]:
     parts = re.split(r"(?<=[.!?।|])\s+", text.replace("\n", " ").strip())
     return [p.strip() for p in parts if p.strip()]
@@ -407,9 +461,7 @@ def main() -> int:
     log(f"  narration {dur:.1f}s")
 
     log(f"3/5 Generating {NUM_CLIPS} AI video clips (takes a while)...")
-    clips = []
-    for i, p in enumerate(script["visual_prompts"]):
-        clips.append(make_clip(p, workdir / f"clip_{i:02d}.mp4"))
+    clips = make_clips(script["visual_prompts"], workdir)
 
     log("4/5 Composing the Short...")
     final = compose(clips, voice, subs, dur, workdir, OUT / "short.mp4")
