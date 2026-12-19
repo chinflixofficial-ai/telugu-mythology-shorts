@@ -2,8 +2,9 @@ name: Daily Telugu Mythology Short
 
 on:
   schedule:
-    # 12:17 UTC = 5:47 PM IST, prati roju
-    - cron: "17 12 * * *"
+    # 20:13 UTC = 1:43 AM IST: Agnes free video queue khali ga unde time lo tayaru chestam.
+    # Video YouTube lo PUBLISH_TIME_IST (5:45 PM IST) ki publish ayyela schedule avutundi.
+    - cron: "13 20 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   make-and-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -93,6 +94,8 @@ jobs:
           PRIVACY: ${{ github.event.inputs.privacy || 'public' }}
           TOPIC: ${{ github.event.inputs.topic || '' }}
           TTS_VOICE: te-IN-MohanNeural
+          VIDEO_WAIT_MIN: "60"
+          PUBLISH_TIME_IST: ${{ github.event_name == 'schedule' && '17:45' || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python pipeline.py
 
