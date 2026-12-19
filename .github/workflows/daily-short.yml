@@ -98,6 +98,10 @@ jobs:
           git add state/history.json
           git diff --cached --quiet || (git commit -m "Posted short $(date +%F)" && git push)
 
+      - name: Agnes server log (last lines)
+        if: always()
+        run: tail -n 60 agnes-server.log || true
+
       - name: Keep video + logs (7 days)
         if: always()
         uses: actions/upload-artifact@v4
