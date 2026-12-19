@@ -278,13 +278,23 @@ def make_clips(prompts: list[str], workdir: Path) -> list[Path]:
     Konni fail ayina migatha clips tho video tayaru avutundi."""
     pending: dict[int, list] = {}
     use_video = os.environ.get("VISUAL_MODE", "auto") != "images"
+    wait_min = float(os.environ.get("VIDEO_WAIT_MIN", "60"))
+    if use_video:
+        # Agnes "long task mode" + auto fast-retry: free queue full ga unte ekkuva sepu try chestundi
+        try:
+            requests.post(f"{AGNES_SERVER}/api/config/long-task",
+                          data={"enabled": "true", "minutes": str(max(5, min(480, int(wait_min))))}, timeout=30)
+            requests.post(f"{AGNES_SERVER}/api/config/fast-retry", data={"auto": "true"}, timeout=30)
+            log(f"  Agnes long-task mode on ({int(wait_min)} min)")
+        except Exception as e:  # noqa: BLE001
+            log(f"  long-task config failed: {e}")
     for i, p in enumerate(prompts if use_video else []):
         if i:
             time.sleep(65)
         pending[i] = [submit_clip(p), 1]
         log(f"  clip {i + 1}/{len(prompts)} submitted ({pending[i][0]})")
     done: dict[int, Path] = {}
-    deadline = time.time() + float(os.environ.get("VIDEO_WAIT_MIN", "20")) * 60
+    deadline = time.time() + wait_min * 60
     while pending and time.time() < deadline:
         time.sleep(20)
         for i, (task_id, tries) in list(pending.items()):
@@ -447,6 +457,20 @@ def compose(clips: list[Path], voice: Path, subs: Path, dur: float, workdir: Pat
 
 # ─────────────────────────────── 5. Upload ───────────────────────────────
 
+def scheduled_publish_at() -> str | None:
+    """PUBLISH_TIME_IST (e.g. 17:45) ivvi unte, ah roju ah time ki YouTube lo publish ayyela schedule."""
+    hhmm = os.environ.get("PUBLISH_TIME_IST", "").strip()
+    if not hhmm:
+        return None
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    now = dt.datetime.now(ist)
+    h, m = (int(x) for x in hhmm.split(":"))
+    target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if target < now + dt.timedelta(minutes=15):
+        return None
+    return target.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def upload_youtube(video: Path, script: dict) -> str:
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
@@ -473,6 +497,11 @@ def upload_youtube(video: Path, script: dict) -> str:
                    "selfDeclaredMadeForKids": False,
                    "containsSyntheticMedia": True},
     }
+    publish_at = scheduled_publish_at()
+    if publish_at and body["status"]["privacyStatus"] == "public":
+        body["status"]["privacyStatus"] = "private"
+        body["status"]["publishAt"] = publish_at
+        log(f"  scheduled to publish at {publish_at} (UTC)")
     req = yt.videos().insert(part="snippet,status", body=body,
                              media_body=MediaFileUpload(str(video), mimetype="video/mp4",
                                                         chunksize=8 * 1024 * 1024, resumable=True))
