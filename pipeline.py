@@ -124,15 +124,21 @@ def llm_chat(system: str, user: str) -> str:
             try:
                 r = requests.post(
                     "https://models.github.ai/inference/chat/completions",
-                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                             "Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
                     json={"model": model, "temperature": 0.7, "max_tokens": 3000,
                           "messages": [{"role": "system", "content": system},
                                        {"role": "user", "content": user}]},
                     timeout=180,
                 )
                 r.raise_for_status()
+                try:
+                    content = r.json()["choices"][0]["message"]["content"]
+                except Exception:
+                    log(f"  GitHub Models bad body ({r.headers.get('content-type')}): {r.text[:200]!r}")
+                    raise
                 log(f"  script model: {model}")
-                return r.json()["choices"][0]["message"]["content"]
+                return content
             except Exception as e:  # noqa: BLE001
                 log(f"GitHub Models retry {attempt + 1} ({e})")
                 time.sleep(20 * (attempt + 1))
@@ -237,17 +243,49 @@ def submit_clip(prompt: str) -> str:
     return r.json()["task_id"]
 
 
+def image_clip(prompt: str, workdir: Path, i: int) -> Path:
+    """Video dorakakapothe: AI image tayaru chesi slow zoom (Ken Burns) tho 10s clip."""
+    img = workdir / f"img_{i:02d}.png"
+    last = None
+    for attempt in range(3):
+        try:
+            r = requests.post(f"{AGNES_SERVER}/api/image/generate",
+                              data={"prompt": prompt + CLIP_SUFFIX, "size": "768x1344"}, timeout=400)
+            r.raise_for_status()
+            tid = r.json()["task_id"]
+            g = requests.get(f"{AGNES_SERVER}/api/image/{tid}", timeout=120)
+            g.raise_for_status()
+            img.write_bytes(g.content)
+            break
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log(f"  image retry {attempt + 1} ({e})")
+            time.sleep(30)
+    else:
+        raise RuntimeError(f"image failed: {last}")
+    dest = workdir / f"clip_{i:02d}.mp4"
+    frames = CLIP_SECONDS * 30
+    zoom = "min(zoom+0.0007,1.2)" if i % 2 == 0 else "if(eq(on,1),1.2,max(zoom-0.0007,1.0))"
+    run(["ffmpeg", "-y", "-loop", "1", "-i", str(img), "-vf",
+         f"scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,"
+         f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{H}:fps=30,format=yuv420p",
+         "-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(dest)])
+    log(f"  clip {i + 1} made from AI image")
+    return dest
+
+
 def make_clips(prompts: list[str], workdir: Path) -> list[Path]:
     """Anni clips ni okesari submit chesi (1/min free limit), parallel ga wait chestam.
     Konni fail ayina migatha clips tho video tayaru avutundi."""
     pending: dict[int, list] = {}
-    for i, p in enumerate(prompts):
+    use_video = os.environ.get("VISUAL_MODE", "auto") != "images"
+    for i, p in enumerate(prompts if use_video else []):
         if i:
             time.sleep(65)
         pending[i] = [submit_clip(p), 1]
         log(f"  clip {i + 1}/{len(prompts)} submitted ({pending[i][0]})")
     done: dict[int, Path] = {}
-    deadline = time.time() + 80 * 60
+    deadline = time.time() + float(os.environ.get("VIDEO_WAIT_MIN", "20")) * 60
     while pending and time.time() < deadline:
         time.sleep(20)
         for i, (task_id, tries) in list(pending.items()):
@@ -273,9 +311,15 @@ def make_clips(prompts: list[str], workdir: Path) -> list[Path]:
                 else:
                     del pending[i]
     if pending:
-        log(f"  {len(pending)} clip(s) timed out")
+        log(f"  {len(pending)} clip(s) not ready in time -> using AI images instead")
+    for i in range(len(prompts)):
+        if i not in done:
+            try:
+                done[i] = image_clip(prompts[i], workdir, i)
+            except Exception as e:  # noqa: BLE001
+                log(f"  image for clip {i + 1} failed: {e}")
     if not done:
-        raise RuntimeError("No video clips could be generated")
+        raise RuntimeError("No visuals could be generated")
     return [done[i] for i in sorted(done)]
 
 
