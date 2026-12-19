@@ -116,33 +116,32 @@ def agnes_chat(system: str, user: str) -> str:
 
 
 def llm_chat(system: str, user: str) -> str:
-    """GitHub Models (GPT-4.1, Actions lo free) modata; pani cheyyakapothe Agnes."""
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if token:
-        model = os.environ.get("LLM_MODEL", "openai/gpt-4.1")
-        for attempt in range(3):
-            try:
-                r = requests.post(
-                    "https://models.github.ai/inference/chat/completions",
-                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
-                             "Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
-                    json={"model": model, "temperature": 0.7, "max_tokens": 3000,
-                          "messages": [{"role": "system", "content": system},
-                                       {"role": "user", "content": user}]},
-                    timeout=180,
-                )
-                r.raise_for_status()
+    """Gemini (free, Telugu lo baga raastundi) modata; pani cheyyakapothe Agnes."""
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if key:
+        models = [m.strip() for m in os.environ.get("LLM_MODEL", "gemini-flash-latest,gemini-2.5-flash").split(",") if m.strip()]
+        for model in models:
+            for attempt in range(3):
                 try:
+                    r = requests.post(
+                        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                        json={"model": model, "temperature": 0.7,
+                              "messages": [{"role": "system", "content": system},
+                                           {"role": "user", "content": user}]},
+                        timeout=240,
+                    )
+                    if r.status_code == 404:
+                        log(f"  model {model} not found")
+                        break
+                    r.raise_for_status()
                     content = r.json()["choices"][0]["message"]["content"]
-                except Exception:
-                    log(f"  GitHub Models bad body ({r.headers.get('content-type')}): {r.text[:200]!r}")
-                    raise
-                log(f"  script model: {model}")
-                return content
-            except Exception as e:  # noqa: BLE001
-                log(f"GitHub Models retry {attempt + 1} ({e})")
-                time.sleep(20 * (attempt + 1))
-        log("GitHub Models failed -> Agnes text model")
+                    log(f"  script model: {model}")
+                    return content
+                except Exception as e:  # noqa: BLE001
+                    log(f"Gemini {model} retry {attempt + 1} ({str(e)[:150]})")
+                    time.sleep(15 * (attempt + 1))
+        log("Gemini failed -> Agnes text model")
     return agnes_chat(system, user)
 
 
