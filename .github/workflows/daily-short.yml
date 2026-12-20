@@ -16,6 +16,9 @@ on:
       topic:
         description: "(optional) ee roju katha topic, kaali ga vadilesthe topics.txt nundi"
         default: ""
+      visual_mode:
+        description: "auto = AI video clips (~1 gantha) / images = fast test (~12 min)"
+        default: "auto"
 
 permissions:
   contents: write
@@ -95,6 +98,7 @@ jobs:
           TOPIC: ${{ github.event.inputs.topic || '' }}
           TTS_VOICE: te-IN-MohanNeural
           VIDEO_WAIT_MIN: "60"
+          VISUAL_MODE: ${{ github.event.inputs.visual_mode || 'auto' }}
           PUBLISH_TIME_IST: ${{ github.event_name == 'schedule' && '17:45' || '' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python pipeline.py
