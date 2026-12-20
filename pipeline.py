@@ -176,7 +176,7 @@ Write a YouTube Short (about 40-50 seconds when spoken). Return JSON with exactl
   "narration": "spoken Telugu story, 100-125 words, short sentences, open with a gripping hook question, tell the episode with its key moment, end with the moral or meaning in one line and then a call to action like 'ఇలాంటి మరిన్ని పురాణ కథల కోసం సబ్‌స్క్రైబ్ చేయండి'",
   "description": "2-3 line Telugu description",
   "tags": ["8-12 tags, mix of Telugu and English, e.g. telugu mythology, puranalu, ramayanam"],
-  "visual_prompts": ["exactly {NUM_CLIPS} English prompts for vertical 9:16 cinematic AI video clips that match the narration in order; style: epic Indian devotional painting / cinematic mythological scene, divine glowing light, ancient temples, forests, palaces, celestial skies; depict deities respectfully and traditionally (correct iconography), describe subject, setting, camera motion, lighting; no text, no logos, no modern objects"]
+  "visual_prompts": ["exactly {NUM_CLIPS} English prompts for vertical 9:16 cinematic AI video clips that match the narration in order; style: PHOTOREALISTIC live-action cinematic shot like a big-budget Indian mythological film (not painting, not cartoon, not CGI-looking), real human actors in authentic ancient Indian costumes and jewellery, real animals, natural skin and fabric texture, real ancient stone temples, forests, rivers, palaces; one clear subject per shot with simple slow camera motion (slow push-in, gentle pan or orbit); golden-hour or dramatic natural lighting, volumetric light, 35mm lens, shallow depth of field; depict deities respectfully and traditionally (correct iconography); no text, no logos, no modern objects, no crowds of small figures"]
 }}"""
     for attempt in range(3):
         raw = llm_chat(SYSTEM_PROMPT, user)
@@ -230,7 +230,9 @@ def make_clip(prompt: str, dest: Path) -> Path:
 
 # ─────────────────────────────── 3. Voice + subtitles ───────────────────────────────
 
-CLIP_SUFFIX = ", vertical 9:16 composition, epic Indian mythology, cinematic, high detail, respectful, no text, no watermark"
+CLIP_SUFFIX = (", vertical 9:16, photorealistic live-action cinematic film shot, ultra realistic, natural lighting, "
+               "35mm lens, shallow depth of field, sharp focus, highly detailed textures, smooth slow camera motion, "
+               "respectful traditional Indian mythology, no text, no watermark")
 
 
 def submit_clip(prompt: str) -> str:
@@ -497,8 +499,9 @@ def compose(clips: list[Path], voice: Path, subs: Path, dur: float, workdir: Pat
     for i, c in enumerate(clips):
         n = workdir / f"norm_{i:02d}.mp4"
         run(["ffmpeg", "-y", "-i", str(c), "-an",
-             "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,format=yuv420p",
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(n)])
+             "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},"
+                   "unsharp=5:5:0.6:5:5:0.0,eq=contrast=1.04:saturation=1.08,fps=30,setsar=1,format=yuv420p",
+             "-c:v", "libx264", "-preset", "medium", "-crf", "16", str(n)])
         norm.append(n)
     listfile = workdir / "clips_list.txt"
     listfile.write_text("".join(f"file '{p.name}'\n" for p in norm), encoding="utf-8")
@@ -515,7 +518,7 @@ def compose(clips: list[Path], voice: Path, subs: Path, dur: float, workdir: Pat
          f"[3:v]fps=30,format=rgba[s];[0:v][s]overlay=0:{SUB_Y}:eof_action=pass:format=auto,format=yuv420p[v];"
          "[1:a]apad[vo];[2:a]volume=0.35[bg];[vo][bg]amix=inputs=2:duration=first:normalize=0[a]",
          "-map", "[v]", "-map", "[a]", "-t", f"{total:.2f}",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p",
          "-ac", "2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)])
     return out
 
